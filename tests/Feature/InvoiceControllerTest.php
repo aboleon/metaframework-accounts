@@ -259,7 +259,7 @@ class InvoiceControllerTest extends TestCase
         $this->assertArrayHasKey('bank_accounts', $data);
     }
 
-    public function test_edit_route_renders_invoice_line_delete_modals_with_matching_table_columns(): void
+    private function createInvoiceForEdit(): Invoice
     {
         $this->app->register(MetaFrameworkServiceProvider::class);
         $this->app->register(SupportServiceProvider::class);
@@ -282,27 +282,63 @@ class InvoiceControllerTest extends TestCase
         ]);
         $this->seedCurrency(['id' => 1, 'name' => 'Euro', 'code' => 'EUR', 'sign' => 'EUR']);
         $vat = Vat::query()->create(['rate' => 20, 'default' => 1]);
-        $invoice = $this->createInvoice([
+
+        return $this->createInvoice([
             'doc_type' => $docType->id,
             'document_id' => 211,
             'amount' => 300,
             'vat' => 60,
             'vat_id' => $vat->id,
         ]);
+    }
+
+    public function test_ajax_payment_selection_survives_reload(): void
+    {
+        $invoice = $this->createInvoiceForEdit();
+
+        foreach (['date_paid', 'upon_receival', 'upon_receival', 'date_before'] as $selection) {
+            $this->postJson(route('mfw-accounts.ajax'), $this->validUpdatePayload($invoice, [
+                'object' => 'Invoices',
+                'ajax_action' => 'process',
+                'object_id' => $invoice->id,
+                'id' => $invoice->id,
+                'paid' => $selection,
+                'date_paid' => '23/02/2026',
+                'date_before' => $selection === 'date_paid' ? null : '28/02/2026',
+            ]))->assertOk();
+
+            $invoice->refresh();
+            $this->assertSame($selection === 'date_paid' ? '1' : null, $invoice->paid);
+            $this->assertSame($selection === 'date_paid' ? '2026-02-23' : null, $invoice->getRawOriginal('date_paid'));
+            $this->assertSame($selection === 'date_before' ? '2026-02-28' : null, $invoice->getRawOriginal('date_before'));
+
+            $response = $this->get(route('mfw-accounts.invoices.edit', $invoice))->assertOk();
+            $dom = new \DOMDocument;
+            $dom->loadHTML($response->getContent(), LIBXML_NOERROR);
+            $checked = (new \DOMXPath($dom))->query('//input[@name="paid" and @checked]');
+            $this->assertSame(1, $checked->length);
+            $this->assertSame($selection, $checked->item(0)->getAttribute('value'));
+        }
+    }
+
+    public function test_edit_route_renders_invoice_line_delete_modals_with_matching_table_columns(): void
+    {
+        $invoice = $this->createInvoiceForEdit();
+
         $invoice->details()->createMany([
             [
                 'content' => 'First service',
                 'quantity' => 1,
                 'amount' => 100,
                 'vat' => 20,
-                'vat_id' => $vat->id,
+                'vat_id' => $invoice->vat_id,
             ],
             [
                 'content' => 'Second service',
                 'quantity' => 2,
                 'amount' => 200,
                 'vat' => 40,
-                'vat_id' => $vat->id,
+                'vat_id' => $invoice->vat_id,
             ],
         ]);
 

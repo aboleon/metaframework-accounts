@@ -243,7 +243,7 @@ class InvoiceController
             ? $invoice->expenseAssociatedInvoices()->pluck($invoice->getTable() . '.id')->toArray()
             : [];
         $paidSelection = $data['paid'] ?? null;
-        $isPaidDateSelection = $paidSelection === 'date_paid' || ($paidSelection === null && $invoice->paid !== null);
+        $isPaidDateSelection = $paidSelection === 'date_paid';
 
         if ($isPaidDateSelection && empty($data['date_paid'])) {
             $data['date_paid'] = now()->format('d/m/Y');
@@ -268,9 +268,9 @@ class InvoiceController
         $invoice->bank_account = $data['bank_account'] ?? null;
         $invoice->attached_to = $docType === 4 ? ($data['attached_to'] ?? null) : null;
         $invoice->sale_id = $data['sale_id'] ?? null;
-        $invoice->date_paid = $data['date_paid'] ?? null;
-        $invoice->date_before = $data['date_before'] ?? null;
-        $invoice->paid = empty($paidSelection) ? null : 1;
+        $invoice->date_paid = $isPaidDateSelection ? $data['date_paid'] : null;
+        $invoice->date_before = $paidSelection === 'date_before' ? $data['date_before'] : null;
+        $invoice->paid = $isPaidDateSelection ? 1 : null;
         $invoice->pay_mean = $data['pay_mean'] ?? null;
         $invoice->document_id = $data['document_id'] ?? $invoice->document_id;
 
@@ -362,4 +362,3 @@ class InvoiceController
         return $invoice;
     }
 }
-
