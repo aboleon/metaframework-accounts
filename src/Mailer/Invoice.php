@@ -32,9 +32,9 @@ class Invoice extends MailerAbstract
             return $this;
         }
 
-        $this->invoice->load(['client', 'details', 'currencyType']);
+        $this->invoice->loadMissing(['client', 'details', 'currencyType']);
 
-        if (empty($this->invoice->client?->email)) {
+        if (!$this->getRequestData('recipient') instanceof Address && empty($this->invoice->client?->email)) {
             $this->responseError(__('mfw-accounts::ui.clientMailIsInvalide'));
 
             return $this;
@@ -50,6 +50,11 @@ class Invoice extends MailerAbstract
 
     public function email(): string|array|Address
     {
+        $recipient = $this->getRequestData('recipient');
+        if ($recipient instanceof Address) {
+            return $recipient;
+        }
+
         $email = (string) ($this->invoice?->client?->email ?? '');
         $name = trim((string) ($this->invoice?->client?->first_name ?? '') . ' ' . (string) ($this->invoice?->client?->last_name ?? ''));
 

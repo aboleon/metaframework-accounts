@@ -9,13 +9,16 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\View\View;
 use MetaFramework\Accounts\Http\Controllers\InvoiceController;
+use MetaFramework\Accounts\Models\AccountAgent;
 use MetaFramework\Accounts\Models\Invoice;
 use MetaFramework\Accounts\Models\Vat;
 use MetaFramework\Accounts\Tests\Feature\Concerns\InteractsWithAccountsControllerData;
 use MetaFramework\Accounts\Tests\TestCase;
 use MetaFramework\Inputable\InputableServiceProvider;
+use MetaFramework\Mailer\Mail\MailerMail;
 use MetaFramework\ServiceProvider as MetaFrameworkServiceProvider;
 use MetaFramework\Services\SqlQueryService;
 use MetaFramework\Support\SupportServiceProvider;
@@ -290,6 +293,67 @@ class InvoiceControllerTest extends TestCase
             'vat' => 60,
             'vat_id' => $vat->id,
         ]);
+    }
+
+    public function test_invoice_modal_sends_separately_to_selected_registered_agents(): void
+    {
+        Mail::fake();
+        $this->actingAs($this->createSystemUser());
+        $invoice = $this->createInvoice();
+        $client = $invoice->client;
+        $first = $client->agents()->save(new AccountAgent(['email' => 'first@example.com', 'first_name' => 'Alice']));
+        $second = $client->agents()->save(new AccountAgent(['email' => 'second@example.com', 'first_name' => 'Bob']));
+        $client->agents()->save(new AccountAgent(['email' => 'random_fake@example.com']));
+        $other = $this->createAccount()->agents()->save(new AccountAgent(['email' => 'other@example.com']));
+        $url = route('mfw-accounts.ajax');
+        $this->postJson($url, ['action' => 'validateAccountEmail', 'hash' => $invoice->hash])
+            ->assertOk()->assertJsonCount(3, 'data.recipients')
+            ->assertJsonPath('data.recipients.0.main', true)
+            ->assertJsonPath('data.recipients.0.email', $client->email)
+            ->assertJsonFragment(['email' => $first->email])
+            ->assertJsonFragment(['email' => $second->email]);
+
+        $send = ['action' => 'sendInvoiceFromModal', 'hash' => $invoice->hash];
+        $this->postJson($url, $send + ['recipient_ids' => []])->assertUnprocessable();
+        $this->postJson($url, $send + ['recipient_ids' => [$first->id, $other->id]])->assertJsonPath('error', true);
+        Mail::assertNothingSent();
+        $this->assertNull($invoice->refresh()->sent_at);
+
+        $this->postJson($url, $send + ['recipient_ids' => [(string) $first->id, (string) $second->id]])->assertOk();
+        Mail::assertSentCount(2);
+        foreach ([$first, $second] as $agent) {
+            Mail::assertSent(MailerMail::class, function (MailerMail $mail) use ($agent): bool {
+                return $mail->build()->hasTo($agent->email) && count($mail->to) === 1;
+            });
+        }
+        $this->assertNotNull($invoice->refresh()->sent_at);
+
+    }
+
+    public function test_invoice_mail_defaults_to_main_and_allows_agents_when_main_is_invalid(): void
+    {
+        Mail::fake();
+        $this->actingAs($this->createSystemUser());
+        $invoice = $this->createInvoice();
+        $client = $invoice->client;
+        $agent = $client->agents()->save(new AccountAgent(['email' => 'agent@example.com']));
+        $url = route('mfw-accounts.ajax');
+        $send = ['action' => 'sendInvoiceFromModal', 'hash' => $invoice->hash];
+        $this->postJson($url, $send)->assertOk();
+        Mail::assertSentCount(1);
+        Mail::assertSent(MailerMail::class, fn (MailerMail $mail): bool => $mail->build()->hasTo($client->email));
+
+        Mail::fake();
+        $this->postJson($url, $send + ['recipient_ids' => [$client->id, $agent->id]])->assertOk();
+        Mail::assertSentCount(2);
+
+        Mail::fake();
+        $client->forceFill(['email' => null])->save();
+        $this->postJson($url, $send)->assertJsonPath('error', true);
+        Mail::assertNothingSent();
+        $this->postJson($url, $send + ['recipient_ids' => [$agent->id]])->assertOk();
+        Mail::assertSentCount(1);
+        Mail::assertSent(MailerMail::class, fn (MailerMail $mail): bool => $mail->build()->hasTo($agent->email));
     }
 
     public function test_ajax_payment_selection_survives_reload(): void

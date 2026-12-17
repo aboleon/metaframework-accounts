@@ -8,6 +8,8 @@ return [
     'success' => 'La facture a été envoyée par e-mail.',
     'failure' => 'La facture n\'a pas pu être envoyée.',
 
+    'main_email' => 'E-mail principal',
+    'invalid_recipient' => 'Sélectionnez des destinataires valides pour cette facture.',
     'modal_title' => 'Envoyer la facture par e-mail',
     'modal_question' => 'Voulez-vous envoyer cette facture par e-mail au client ?',
     'modal_preview' => 'Aperçu',

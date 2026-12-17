@@ -6,15 +6,18 @@ namespace MetaFramework\Accounts\Actions;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Mail\Mailables\Address;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Lang;
 use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Excel as ExcelWriter;
 use Maatwebsite\Excel\Facades\Excel;
 use MetaFramework\Accounts\Accessors\InvoiceExpenseAccessor;
+use MetaFramework\Accounts\Accessors\InvoiceRecipientAccessor;
 use MetaFramework\Accounts\Exports\InvoicesIndexExport;
 use MetaFramework\Accounts\Http\Controllers\InvoiceController;
 use MetaFramework\Accounts\Http\Requests\ExportInvoicesRequest;
+use MetaFramework\Accounts\Http\Requests\SendInvoiceRequest;
 use MetaFramework\Accounts\Http\Requests\StoreInvoiceRequest;
 use MetaFramework\Accounts\Http\Requests\UpdateInvoiceExpensesRequest;
 use MetaFramework\Accounts\Http\Requests\UpdateInvoiceRequest;
@@ -94,10 +97,36 @@ class InvoiceActions
 
     public function sendByMail(): array
     {
-        return new MailController()
-            ->ajaxMode()
-            ->distribute(InvoiceMailer::class, (string) request('hash'))
-            ->fetchResponse();
+        $this->enableAjaxMode();
+        $validation = new ValidationInstance;
+        $validation->validation(SendInvoiceRequest::class);
+        $data = $validation->validatedData();
+        $invoice = Invoice::query()->with('client.agents')->where('hash', $data['hash'])->first();
+        if (!$invoice?->client) {
+            $this->responseError(__('mfw-accounts::mailer/invoice.not_found'));
+
+            return $this->fetchResponse();
+        }
+
+        $options = (new InvoiceRecipientAccessor($invoice->client))->options();
+        $ids = $data['recipient_ids'] ?? [$invoice->client->id];
+        $selected = array_intersect_key($options, array_fill_keys($ids, true));
+        if (!$selected || count($selected) !== count($ids)) {
+            $this->responseError(__('mfw-accounts::mailer/invoice.invalid_recipient'));
+
+            return $this->fetchResponse();
+        }
+
+        foreach ($selected as $recipient) {
+            $delivery = (new MailController)->ajaxMode()
+                ->setValue('recipient', new Address($recipient['email'], $recipient['name']))
+                ->distribute(InvoiceMailer::class, $invoice);
+            if ($delivery->hasErrors()) {
+                break;
+            }
+        }
+
+        return $delivery->fetchResponse();
     }
 
     public function validateAccountEmail(Request $request): array
@@ -112,7 +141,7 @@ class InvoiceActions
         }
 
         $invoice = Invoice::query()
-            ->with(['client', 'details'])
+            ->with(['client.agents', 'details'])
             ->where('hash', $hash)
             ->first();
 
@@ -131,6 +160,7 @@ class InvoiceActions
 
         $this->responseElement('data', [
             'email'              => $result['email'],
+            'recipients'         => array_values((new InvoiceRecipientAccessor($invoice->client))->options()),
             'is_valid'           => $result['is_valid'],
             'is_fake'            => $result['is_fake'],
             'locale'             => $locale,
@@ -139,6 +169,7 @@ class InvoiceActions
             'edit_url'           => route('mfw-accounts.clients.edit', $invoice->client->id),
             'labels'             => [
                 'email'               => __('mfw-auth.email'),
+                'main_email'          => __('mfw-accounts::mailer/invoice.main_email'),
                 'valid_email'         => __('mfw-accounts::ui.ClientValidEmail'),
                 'invalid_email'       => __('mfw-accounts::ui.ClientInvalidEmail'),
                 'invalid_email_short' => __('mfw-accounts::ui.ClientInvalidEmailShort'),
@@ -454,7 +485,3 @@ class InvoiceActions
         ]);
     }
 }
-
-
-
-

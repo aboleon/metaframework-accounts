@@ -8,6 +8,8 @@ return [
     'success' => 'The invoice has been sent by email.',
     'failure' => 'The invoice could not be sent.',
 
+    'main_email' => 'Main email',
+    'invalid_recipient' => 'Select valid recipients for this invoice.',
     'modal_title' => 'Send invoice by email',
     'modal_question' => 'Would you like to send this invoice to the client by email?',
     'modal_preview' => 'Preview',

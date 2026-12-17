@@ -67,12 +67,23 @@ function bindSendInvoiceByMail() {
             return false;
         }
 
-        console.log('Sending invoice with hash:', hash);
+        const selected = modalBody.find('.invoice-mailer-recipients input:checked');
+        if (!selected.length || $btn.prop('disabled')) {
+            return false;
+        }
+
+        $btn.prop('disabled', true);
         setVeil(modalBody);
         mfwAjax(
-            'action=sendInvoiceFromModal&hash=' + encodeURIComponent(hash) + '&callback=sendMailFromModalResponse&modal_id=mfw-simple-modal',
+            'action=sendInvoiceFromModal&hash=' + encodeURIComponent(hash) +
+            '&callback=sendMailFromModalResponse&modal_id=mfw-simple-modal&' + selected.serialize(),
             ajaxTarget
-        );
+        ).always(function (result) {
+            if (!result.callback && modalBody.has(selected).length) {
+                removeVeil();
+                $btn.prop('disabled', false);
+            }
+        });
     });
 }
 
@@ -187,6 +198,7 @@ function handleInvoiceMailerPreviewShow(event) {
 
 function handleInvoiceMailerPreviewHidden() {
     const modalDialog = $('#mfw-simple-modal').find('.modal-dialog');
+    $('#mfw-simple-modal .btn-confirm').prop('disabled', false);
     modalDialog.css({
         width: '',
         maxWidth: '',
@@ -203,6 +215,7 @@ function handleInvoiceMailerPreviewHidden() {
 }
 
 function loadInvoiceMailerMeta(hash, modalBody) {
+    const confirmButton = $('#mfw-simple-modal .btn-confirm').prop('disabled', true);
     const metaContainer = modalBody.find('.invoice-mailer-meta-content');
     const alertContainer = modalBody.find('.invoice-mailer-meta-alert');
     if (!metaContainer.length) {
@@ -233,79 +246,55 @@ function loadInvoiceMailerMeta(hash, modalBody) {
             hash: hash,
         },
     }).done(function (result) {
-        const data = result && result.data ? result.data : null;
-        if (!data) {
-            metaContainer.html('<div class="text-muted small">Email</div><div class="fw-semibold">—</div>');
+        if (!modalBody.has(metaContainer).length) {
             return;
         }
 
-        const email = data.email || '—';
-        const editUrl = data.edit_url || '#';
-        const labels = data.labels || {};
-        const emailLabel = labels.email || 'Email';
-        const validLabel = labels.valid_email || 'Valid e-mail';
-        const invalidLabel = labels.invalid_email || 'Invalid email';
-        const invalidShortLabel = labels.invalid_email_short || 'Invalid email';
-        const cyrillicWarning = labels.cyrillic_warning || 'This message includes Cyrillic content for a non-Cyrillic locale.';
-        const isInvalid = !data.is_valid || data.is_fake;
-        const hasCyrillicMismatch = data.has_cyrillic && !data.is_cyrillic_locale;
-        const confirmButton = $('#mfw-simple-modal').find('.btn-confirm');
+        const data = result && result.data;
+        if (!data || !Array.isArray(data.recipients)) {
+            metaContainer.text('—');
+            return;
+        }
 
-        if (isInvalid) {
-            if (confirmButton.length) {
-                confirmButton.prop('disabled', true).addClass('disabled d-none');
-            }
-            metaContainer.html(
-                '<div class="d-flex align-items-center justify-content-between gap-3">' +
-                    '<div>' +
-                        '<div class="text-muted small">' + emailLabel + '</div>' +
-                        '<div class="fw-semibold">' + email + '</div>' +
-                    '</div>' +
-                    '<a class="px-3 py-2 rounded d-flex align-items-center gap-2 bg-danger-subtle text-danger text-decoration-none" href="' + editUrl + '">' +
-                        '<i class="bi bi-exclamation-triangle-fill"></i>' +
-                        '<span class="fw-semibold">' + invalidShortLabel + '</span>' +
-                    '</a>' +
-                '</div>'
+        const labels = data.labels;
+        const blocked = data.has_cyrillic && !data.is_cyrillic_locale;
+        metaContainer.empty();
+        if (!data.is_valid || data.is_fake) {
+            $('<a class="d-block text-danger mb-2"></a>')
+                .attr('href', data.edit_url)
+                .text(labels.main_email + ' · ' + labels.invalid_email_short)
+                .appendTo(metaContainer);
+        }
+
+        if (blocked) {
+            alertContainer.removeClass('d-none').append(
+                $('<div class="alert alert-warning mb-0" role="alert"></div>').text(labels.cyrillic_warning)
             );
-            return;
         }
 
-        if (alertContainer.length) {
-            if (hasCyrillicMismatch) {
-                alertContainer
-                    .removeClass('d-none')
-                    .html(
-                        '<div class="alert alert-warning d-flex align-items-start gap-2 mb-0" role="alert">' +
-                            '<i class="bi bi-exclamation-triangle-fill mt-1"></i>' +
-                            '<div class="fw-semibold">' + cyrillicWarning + '</div>' +
-                        '</div>'
-                    );
-            } else {
-                alertContainer.empty().addClass('d-none');
+        const choices = $('<fieldset class="invoice-mailer-recipients mb-0"></fieldset>').appendTo(metaContainer);
+        $('<legend class="small text-muted mb-1"></legend>').text(labels.email).appendTo(choices);
+        data.recipients.forEach(function (recipient) {
+            const row = $('<label class="d-flex align-items-center gap-2 py-1 text-break"></label>').appendTo(choices);
+            $('<input class="form-check-input flex-shrink-0 mt-0" type="checkbox" name="recipient_ids[]">')
+                .val(recipient.id)
+                .prop('checked', recipient.main)
+                .appendTo(row);
+            const name = recipient.main ? labels.main_email : recipient.name;
+            const text = $('<span></span>').appendTo(row);
+            if (name) {
+                $('<strong></strong>').text(name + ' · ').appendTo(text);
             }
+            text.append(document.createTextNode(recipient.email));
+        });
+
+        function updateSendButton() {
+            confirmButton.prop('disabled', blocked || !choices.find('input:checked').length);
         }
 
-        if (confirmButton.length) {
-            if (hasCyrillicMismatch) {
-                confirmButton.prop('disabled', true).addClass('disabled d-none');
-            } else {
-                confirmButton.prop('disabled', false).removeClass('disabled d-none');
-            }
-        }
-
-        metaContainer.html(
-            '<div class="d-flex align-items-center justify-content-between gap-3">' +
-                '<div>' +
-                    '<div class="text-muted small">' + emailLabel + '</div>' +
-                    '<div class="fw-semibold">' + email + '</div>' +
-                '</div>' +
-                '<div class="px-3 py-2 rounded d-flex align-items-center gap-2 bg-success-light text-success">' +
-                    '<i class="bi bi-check-circle-fill"></i>' +
-                    '<span class="fw-semibold">' + validLabel + '</span>' +
-                '</div>' +
-            '</div>'
-        );
+        choices.on('change', updateSendButton);
+        updateSendButton();
     }).fail(function () {
-        metaContainer.html('<div class="text-muted small">Email</div><div class="fw-semibold">—</div>');
+        metaContainer.text('—');
     });
 }
