@@ -273,10 +273,10 @@ function loadInvoiceMailerMeta(hash, modalBody) {
         }
 
         const choices = $('<fieldset class="invoice-mailer-recipients mb-0"></fieldset>').appendTo(metaContainer);
-        $('<legend class="small text-muted mb-1"></legend>').text(labels.email).appendTo(choices);
+        $('<legend class="small text-muted border-0 pb-0 mb-1"></legend>').text(labels.email).appendTo(choices);
         data.recipients.forEach(function (recipient) {
             const row = $('<label class="d-flex align-items-center gap-2 py-1 text-break"></label>').appendTo(choices);
-            $('<input class="form-check-input flex-shrink-0 mt-0" type="checkbox" name="recipient_ids[]">')
+            $('<input class="form-check-input flex-shrink-0 m-0" type="checkbox" name="recipient_ids[]">')
                 .val(recipient.id)
                 .prop('checked', recipient.main)
                 .appendTo(row);
